@@ -1,219 +1,109 @@
-import datetime
-import lxml.etree as ET
+"""Download bounded documents from the supported preprint providers."""
+from datetime import date
+import json
 import re
+from urllib.parse import urljoin, urlsplit
+
+from flask import abort
+from lxml import etree as ET
 import requests
 
-import cachetools.func
-from settings import CACHE_TTL_SECS, CACHE_MAX_SIZE
-from flask_restful import abort
-from utils import server_log
+DOI = re.compile(r"10\.(?:1101|64898)/(?:\d{4}\.\d{2}\.\d{2}\.)?\d{4,10}", re.ASCII)
+ARXIV = re.compile(r"(?:\d{4}\.\d{4,5}|[a-zA-Z.-]{2,32}/\d{7})(?:v[1-9]\d{0,2})?", re.ASCII)
+METADATA_LIMIT = 1_000_000
+DOCUMENT_LIMIT = 25_000_000
 
 
-@cachetools.func.ttl_cache(ttl=CACHE_TTL_SECS, maxsize=CACHE_MAX_SIZE)
-def get_doi_content(user_doi):
-    """
-    This function is designed to render the paper-journal
-    network for the user given identifier.
-
-    Code Grabs the latest preprint version to generate results.
-
-    Args:
-        user_doi - user provided biorxiv/medrxiv doi or arxiv id
-    """
-
-    # create flag if xml is found
-    xml_found = False
-
-    # Check to see if user_doi is a biorxiv/medrxiv doi
-    # if not then resort to searching for arxiv
-    bio_med_rxiv = re.search(r"10\.1101\/", user_doi) is not None
-
-    if bio_med_rxiv:
-        # Try pinging biorxiv server first
-        content = ping_biorxiv_or_medrxiv(user_doi, server="biorxiv")
-        doc_url = f"http://biorxiv.org/content"
-
-        # If no match found try medrxiv
-        if content is None:
-            content = ping_biorxiv_or_medrxiv(user_doi, server="medrxiv")
-            doc_url = f"http://medrxiv.org/content"
-
-            # If no match at all then raise the red flag
-            if content is None:
-                message = (
-                    f"Cannot find document {user_doi} in either biorxiv or medrxiv."
-                )
-                server_log(f"{message}\n")
-                abort(404, message=message)
-
-        latest_paper = content["collection"][-1]
-
-        paper_metadata = {
-            "title": latest_paper["title"],
-            "authors": latest_paper["authors"],
-            "doi": latest_paper["doi"],
-            "accepted_date": latest_paper["date"],
-            "publisher": "Cold Spring Harbor Laboratory",
-        }
-
-        # Grab latest version of the XML file if available
-        accepted_date = latest_paper["date"].replace("-", "/")
-        file_url = (
-            f"{doc_url}/early/{accepted_date}/{user_doi.split('/')[-1]}.source.xml"
-        )
-
-    # If not bioRxiv/medRxiv definitely arxiv
-    else:
-        doc_url = f"https://export.arxiv.org/api/query?id_list={user_doi}"
-        response = requests.get(doc_url)
-
-        # If document cannot be found in arxiv log and report
-        if response is None:
-            message = f"Cannot reach arxiv api server."
-            server_log(f"{message}\n")
-            abort(404, message=message)
-
-        latest_paper, latest_file_url = parse_arxiv_output(response.text)
-
-        if latest_paper == None:
-            message = f"Cannot find {user_doi} on arxiv's api server."
-            server_log(f"{message}\n")
-            abort(404, message=message)
-
-        # I doubt this will execute but
-        # there could be a case where a document's download link cannot be found
-        if latest_file_url == None:
-            message = f"Cannot find download link for {user_doi} on arxiv's api server."
-            server_log(f"{message}\n")
-            abort(404, message=message)
-
-        paper_metadata = {
-            "title": latest_paper["title"],
-            "authors": latest_paper["authors"],
-            "doi": user_doi,
-            "accepted_date": latest_paper["date"],
-            "publisher": "Arxiv - Cornell Univeristy",
-        }
-
-    # biorxiv has xml files available
-    # This block here is designed to first attempt to retrieve the xml file
-    # then defaults to pdf if xml cannot be found
-    # Arxiv only has pdf so can skip this section
-    if bio_med_rxiv:
-        try:
-            response = requests.get(file_url)
-            if response.status_code == 200:
-                xml_found = True
-
-        except Exception as e:
-            message = f"Cannot connect to {file_url}"
-            server_log(f"{message}: {e}\n")
-
-    # If xml not found then use PDF version
-    if not xml_found:
-
-        # Grab latest version of PDF file
-        file_url = (
-            f"{doc_url}/{user_doi}v{latest_paper['version']}.full.pdf"
-            if bio_med_rxiv
-            else f"https://export.arxiv.org/pdf/{latest_file_url}"
-        )
-
-        try:
-            response = requests.get(file_url)
-
-        except Exception as e:
-            message = f"Cannot connect to {file_url}"
-            server_log(f"{message}: {e}\n")
-            abort(404, message=message)
-
-    if response.status_code != 200:
-        message = f"Invalid response from {file_url}"
-        server_log(f"{message}\n")
-        abort(response.status_code, message=message)
-
-    return response.content, paper_metadata, xml_found
+def normalize_identifier(value):
+    if len(value) <= 64:
+        doi = re.sub(r"v[1-9][0-9]{0,2}$", "", value)
+        if DOI.fullmatch(doi):
+            return doi
+        if ARXIV.fullmatch(value):
+            return value
+    abort(400)
 
 
-def parse_arxiv_output(xml_feed):
-    """
-    This function is designed to parse output from the arxiv server
+def download(url, hosts, limit=DOCUMENT_LIMIT):
+    """Only follow redirects to the provider selected by the caller."""
+    for _ in range(4):
+        parts = urlsplit(url)
+        if parts.scheme != "https" or parts.netloc not in hosts:
+            abort(502)
+        with requests.get(url, stream=True, timeout=(5, 20), allow_redirects=False) as response:
+            if response.is_redirect:
+                url = urljoin(url, response.headers["Location"])
+                continue
+            if response.status_code == 404:
+                return None
+            if response.status_code != 200:
+                abort(502)
+            data = bytearray()
+            for chunk in response.iter_content(64 * 1024):
+                if len(data) + len(chunk) > limit:
+                    abort(502)
+                data.extend(chunk)
+            return bytes(data)
+    abort(502)
 
-    Args:
-        xml_feed - the xml output obtained from export.arxiv.org api server
-    """
 
-    arxiv_api_xml_obj = ET.fromstring(str.encode(xml_feed))
+def get_doi_content(identifier):
+    identifier = normalize_identifier(identifier)
+    try:
+        if ARXIV.fullmatch(identifier):
+            return arxiv(identifier)
+        return rxiv(identifier)
+    except requests.Timeout:
+        abort(504)
+    except (requests.RequestException, ValueError, KeyError, TypeError,
+            AttributeError, IndexError, ET.XMLSyntaxError):
+        abort(502)
 
-    # Extract the metadata
-    title = arxiv_api_xml_obj.xpath(
-        '/*[local-name()="feed"]/*[local-name()="entry"]'
-        '/*[local-name()="title"]/text()'
-    )[0]
 
-    # Arxiv server reports back an error if document cannnot be found
-    # this circumvents the rest of the code if the document cannot be found
-    if title == "Error":
-        return None, None
+def rxiv(doi):
+    for provider in ("biorxiv", "medrxiv"):
+        raw = download(f"https://api.biorxiv.org/details/{provider}/{doi}",
+                       {"api.biorxiv.org"}, METADATA_LIMIT)
+        if not raw:
+            continue
+        papers = json.loads(raw)["collection"]
+        if not papers:
+            continue
+        paper = papers[-1]
+        if paper["doi"] != doi or not re.fullmatch(r"[1-9][0-9]{0,2}", str(paper["version"])):
+            abort(502)
+        metadata = dict(title=paper["title"], authors=paper["authors"], doi=doi,
+                        accepted_date=paper["date"], publisher="Cold Spring Harbor Laboratory")
+        hosts = {f"www.{provider}.org", f"{provider}.org"}
+        base = f"https://www.{provider}.org/content"
+        day = date.fromisoformat(paper["date"]).strftime("%Y/%m/%d")
+        xml = download(f"{base}/early/{day}/{doi.split('/')[1]}.source.xml", hosts)
+        if xml and xml.lstrip().startswith((b"<?xml", b"<article", b"<!DOCTYPE article")):
+            return xml, metadata, True
+        pdf = download(f"{base}/{doi}v{paper['version']}.full.pdf", hosts)
+        if not pdf:
+            abort(404)
+        return pdf, metadata, False
+    abort(404)
 
-    # Remove pesky newlines for title if present
-    title = title.replace("\n", "")
 
-    authors = arxiv_api_xml_obj.xpath(
-        '/*[local-name()="feed"]/*[local-name()="entry"]'
-        '/*[local-name()="author"]/*[local-name()="name"]/text()'
+def arxiv(identifier):
+    hosts = {"export.arxiv.org", "arxiv.org"}
+    raw = download(f"https://export.arxiv.org/api/query?id_list={identifier}",
+                   hosts, METADATA_LIMIT)
+    if not raw:
+        abort(404)
+    parser = ET.XMLParser(resolve_entities=False, load_dtd=False, no_network=True)
+    entry = ET.fromstring(raw, parser).find("{*}entry")
+    if entry is None or entry.findtext("{*}title") == "Error":
+        abort(404)
+    metadata = dict(
+        title=entry.findtext("{*}title").replace("\n", " "),
+        authors="; ".join(node.text for node in entry.findall("{*}author/{*}name")),
+        accepted_date=entry.findtext("{*}published")[:10],
+        doi=identifier, publisher="arXiv - Cornell University",
     )
-    authors = ";".join(authors)
-
-    accepted_date = arxiv_api_xml_obj.xpath(
-        '/*[local-name()="feed"]/*[local-name()="entry"]'
-        '/*[local-name()="published"]/text()'
-    )[0]
-
-    accepted_date = datetime.datetime.strptime(
-        accepted_date, "%Y-%m-%dT%H:%M:%SZ"
-    ).strftime("%Y-%m-%d")
-
-    file_url = arxiv_api_xml_obj.xpath(
-        '/*[local-name()="feed"]/*[local-name()="entry"]'
-        '/*[local-name()="link"][@type="application/pdf"]'
-    )[0]
-
-    latest_file_version = file_url.attrib["href"].split("/")[-1]
-
-    return dict(title=title, date=accepted_date, authors=authors), latest_file_version
-
-
-def ping_biorxiv_or_medrxiv(doi, server="biorxiv"):
-    """
-    This function pings biorxiv or medrxiv to see if doi exists
-    within their repository
-
-    Args:
-        doi - a doi that grabs the most current version of a preprint
-    """
-    api_url = f"https://api.biorxiv.org/details/{server}/{doi}"
-
-    try:
-        response = requests.get(api_url)
-    except Exception as e:
-        message = f"Cannot connect to {api_url}"
-        server_log(f"{message}: {e}\n")
-        abort(404, message=message)
-
-    if response.status_code != 200:
-        message = f"Invalid response from {api_url}"
-        server_log(f"{message}\n")
-        abort(response.status_code, message=message)
-
-    try:
-        content = response.json()
-    except Exception as e:
-        message = f"Cannot convert response from {api_url} to json format"
-        server_log(f"{message}: {e}\n")
-        abort(404, message=message)
-
-    if len(content["collection"]) < 1:
-        return None
-
-    return content
+    pdf = download(f"https://arxiv.org/pdf/{identifier}", hosts)
+    if not pdf:
+        abort(404)
+    return pdf, metadata, False

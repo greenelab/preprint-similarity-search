@@ -1,7 +1,6 @@
 import { useEffect } from "react";
 import { useState } from "react";
 import { useCallback } from "react";
-import * as Sentry from "@sentry/react";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import { faSearch } from "@fortawesome/free-solid-svg-icons";
 
@@ -71,7 +70,6 @@ const Search = ({
         setSimilarPapers(similarPapers);
         setCoordinates(coordinates);
       } catch (error) {
-        console.log(error);
         if (error.name !== "CustomError")
           error.message = "Couldn't get results";
         setStatus(error.message);
@@ -79,7 +77,6 @@ const Search = ({
         setSimilarJournals([]);
         setSimilarPapers([]);
         setCoordinates({});
-        Sentry.captureException(error, { tags: { doi } });
       }
     },
     [
@@ -104,7 +101,7 @@ const Search = ({
 
   // search for doi in url if any on first load
   useEffect(() => {
-    if (getUrl()) search(getUrl());
+    if (getUrl()) search({ doi: getUrl() }, false);
   }, [search]);
 
   // listen for user back/forward nav
@@ -131,10 +128,12 @@ const Search = ({
 
     // get text file contents
     const file = event.dataTransfer.files[0];
-    if (file.type !== "text/plain") return;
+    if (!file || file.type !== "text/plain" || file.size > 1000000)
+      return setStatus("Choose a plain text file up to 1 MB.");
     const text = (await file.text()) || "";
 
     // run search
+    if (!text.trim()) return setStatus("The text file is empty.");
     search({ text });
   };
   // render
@@ -196,7 +195,7 @@ const getUrl = () =>
 const setUrl = (doi) => {
   const oldUrl = window.location.href;
   const base = window.location.href.split(/[?#]/)[0];
-  const newUrl = base + (doi ? "?doi=" + doi : "");
+  const newUrl = base + (doi ? "?doi=" + encodeURIComponent(doi) : "");
   // compare old to new url to prevent duplicate history entries when refreshing
   if (oldUrl !== newUrl) window.history.pushState(null, null, newUrl);
 };

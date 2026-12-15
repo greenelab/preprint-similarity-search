@@ -1,22 +1,20 @@
 #!/usr/bin/env python3
 
 """
-Test `get_paper_knn()` function in `find_knn.py` module.
+Check a candidate paper index against its original source rows.
 
 Requires an input `embeddings_filename` argument, which should include
-embeddings of papers that are already in the backend's pickled KD-tree.
+embeddings of papers that are already in the backend's paper index.
 
 The first and last data rows of the input file will be read into memory
 (with slight changes by rounding), and converted into numpy vectors,
-whose closest neighbors will then be searched in the KD-tree.
+whose closest neighbors will then be searched in the paper index.
 
 In both cases, the closest neighbor should be the input paper itself.
 
-Due to hard-coded path of server data, this script can be invoked ONLY
-inside its parent directory.
+Use PSS_DATA_DIR to select a staged dataset.
 """
 
-import os
 import sys
 
 import numpy as np
@@ -64,29 +62,31 @@ def test_paper_knn(data_row):
     """Confirm the closest neighbor of an input data row."""
 
     pmc, np_vec = get_np_vec(data_row)
-    closest = get_paper_knn(np_vec)[0]
+    distance, row = nearest(np_vec, model.papers, count=1)[0]
+    closest = {"pmcid": model.ids[row], "distance": distance}
 
-    server_log(
+    print(
         f"Closest neighbor: {closest['pmcid']}; distance: {closest['distance']}"
     )
 
-    assert closest['pmcid'] == pmc
-    assert closest['distance'] < 1e-2  # ensure that distance is small enough
-    server_log(f"{pmc} confirmed\n")
+    if closest['pmcid'] != pmc or closest['distance'] >= 1e-2:
+        raise ValueError("Release does not match the supplied embedding rows")
+    print(f"{pmc} confirmed\n")
 
 
 # Test harness
 if __name__ == "__main__":
     # Enforce correct usage:
-    if len(sys.argv) != 2 or sys.argv[0] != './tests.py':
+    if len(sys.argv) != 2:
         print(f"Usage: ./tests.py [paper_embeddings_filename]", flush=True)
         sys.exit(1)
 
     embeddings_filename = sys.argv[1]
 
     # Import server modules
-    from find_knn import get_paper_knn
-    from utils import server_log
+    from artifacts import SearchIndex, nearest
+    from settings import DATA_DIR
+    model = SearchIndex(DATA_DIR)
 
     # Test first paper
     first_row = get_first_row()

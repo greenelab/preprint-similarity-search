@@ -1,37 +1,55 @@
 name: Deploy web app
 
-env:
- CI: false
-
 on:
   push:
-    branches:
-      - master
+    branches: [master]
   pull_request:
-    branches:
-      - master
+    branches: [master]
+
+permissions:
+  contents: read
 
 jobs:
-  deploy-web-app:
+  build:
+    defaults:
+      run:
+        working-directory: frontend
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
-      - name: Checkout code
-        uses: actions/checkout@v1
-      - name: Set up Node
-        uses: actions/setup-node@v1
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
-          node-version: '12.x'
-      - name: Install packages
-        run: yarn install
-        working-directory: frontend
-      - name: Build app
-        run: yarn build
-        working-directory: frontend
-      - name: Deploy
-        uses: peaceiris/actions-gh-pages@v3
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: npm ci --ignore-scripts
+      - run: npm run build
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: github.event_name == 'push'
         with:
-          keep_files: false
+          name: site
+          path: frontend/build
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    concurrency: pages
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: site
+          path: build
+      - uses: peaceiris/actions-gh-pages@84c30a85c19949d7eee79c4ff27748b70285e453 # v4
+        with:
           publish_branch: gh-pages
-          publish_dir: frontend/build
+          publish_dir: ./build
           github_token: ${{ secrets.GITHUB_TOKEN }}

@@ -7,7 +7,7 @@ Find new papers in XML tarball files and parse them.
 import csv
 import multiprocessing as mp
 import os
-import pickle
+import sys
 import tarfile
 from collections import Counter
 from pathlib import Path
@@ -18,6 +18,9 @@ import pandas as pd
 import spacy
 
 from utils import set_read_only, updater_log
+
+sys.path.append(str(Path(__file__).resolve().parents[1] / "server"))
+from artifacts import WordVectors
 
 # Default pipelines: only "parser" and "ner" can be disabled.
 # Disabling any other pipelines will affect the lemma functionality.
@@ -44,14 +47,14 @@ filter_tags = [
     "tr",
     "td",
 ]
-parser = ET.XMLParser(encoding="UTF-8", recover=True)
+parser = ET.XMLParser(encoding="UTF-8", recover=True, no_network=True, resolve_entities=False, load_dtd=False)
 stop_words = nlp.Defaults.stop_words
 
 
 def process_tarball(
         tarball_filename,
         prev_pmc_list_filename,
-        word_model_vector_filename,
+        word_model_directory,
         new_pmc_list_filename,
         new_embeddings_filename,
         new_token_counts_filename,
@@ -62,8 +65,7 @@ def process_tarball(
     """
     updater_log(f"Processing '{tarball_filename}' ...")
 
-    # Load word model vector from input pickled filename
-    word_model_wv = pickle.load(open(word_model_vector_filename, "rb"))
+    word_model_wv = WordVectors(word_model_directory)
 
     # Read previously processed PMC IDs into a set
     prev_pmc_list_df = pd.read_csv(prev_pmc_list_filename, sep="\t")
@@ -121,7 +123,7 @@ def write_data(
         pmc_id = Path(paper_name).stem
 
         # Only process regular files that are new
-        if not pmc_paper.isfile() or pmc_id in prev_pmc_ids:
+        if not pmc_paper.isfile() or pmc_paper.size > 25_000_000 or pmc_id in prev_pmc_ids:
             continue
 
         # Save a new paper's name to pmc_list no matter it can be parsed or not
@@ -171,7 +173,7 @@ def generate_vector_counts(word_model_wv, paper_fh):
     root = tree.getroot()
 
     # Skip non-research papers
-    if root.attrib['article-type'].strip() != 'research-article':
+    if root is None or root.attrib.get('article-type', '').strip() != 'research-article':
         return [], None
 
     all_text = root.xpath(xpath)  # a list of 'xml.etree._Element' instances
@@ -192,10 +194,8 @@ def generate_vector_counts(word_model_wv, paper_fh):
     all_text = [x for x in all_text.split() if x not in stop_words]
     all_text = " ".join(all_text)
 
-    # Set nlp.max_length dynamically
-    if nlp.max_length < len(all_text):
-        nlp.max_length = len(all_text)
-        updater_log(f"set nlp.max_length to: {nlp.max_length}")
+    if len(all_text) > nlp.max_length:
+        return [], None
 
     all_tokens = list(
         map(
@@ -332,7 +332,7 @@ def combine_new_token_counts(token_counts_subdir, combined_token_counts_filename
 def parse_new_papers(
         tarball_dir,
         prev_pmc_list_filename,
-        word_model_vector_filename,
+        word_model_directory,
         new_papers_dir,
         new_pmc_list_basename,
         new_embeddings_basename,
@@ -353,6 +353,7 @@ def parse_new_papers(
     token_counts_subdir = Path(new_papers_dir, 'token_counts_sub')
     os.makedirs(token_counts_subdir, exist_ok=True)
 
+    pending = []
     pool = mp.Pool(parallel)
     for basename in sorted(tarball_files):
         tarball_filename = Path(tarball_dir, basename)
@@ -362,16 +363,18 @@ def parse_new_papers(
         args = (
             tarball_filename,
             prev_pmc_list_filename,
-            word_model_vector_filename,
+            word_model_directory,
             Path(pmc_list_subdir, output_basename),
             Path(embeddings_subdir, output_basename),
             Path(token_counts_subdir, output_basename)
         )
 
-        pool.apply_async(process_tarball, args)
+        pending.append(pool.apply_async(process_tarball, args))
 
     pool.close()
     pool.join()
+    for task in pending:
+        task.get()  # Reject an incomplete release if any parser failed.
 
     combined_pmc_path = Path(new_papers_dir, new_pmc_list_basename)
     combined_embeddings_path = Path(new_papers_dir, new_embeddings_basename)
@@ -393,7 +396,7 @@ if __name__ == "__main__":
 
     tarball_dir = output_dir + "downloaded_files"
     prev_pmc_list_filename = input_dir + "pmc_oa_file_list.tsv"
-    word_model_vector_filename = "./data/static/word_model.wv.pkl"
+    word_model_directory = "./data/static"
 
     new_papers_dir = output_dir + "new_papers/"
     new_pmc_list_basename = "pmc_list.tsv"
@@ -403,7 +406,7 @@ if __name__ == "__main__":
     num_new_papers = parse_new_papers(
         tarball_dir,
         prev_pmc_list_filename,
-        word_model_vector_filename,
+        word_model_directory,
         new_papers_dir,
         new_pmc_list_basename,
         new_embeddings_basename,

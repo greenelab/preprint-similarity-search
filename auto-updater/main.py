@@ -9,14 +9,16 @@ import sys
 from pathlib import Path
 
 from bin_stats_updater import update_paper_bins_stats
-from downloader import download_xml_files
+from downloader import staged_archives
 from json_minimizer import minimize_json
 from journal_centroid import generate_journal_centroid
-from kd_tree_creator import pickle_kd_tree
 from merger import merge_files
 from paper_parser import parse_new_papers
 from saucie_coordinates import generate_saucie_coordinates
 from utils import updater_log
+
+sys.path.append(str(Path(__file__).resolve().parents[1] / "server"))
+from artifacts import export_papers
 
 
 # Main program
@@ -31,7 +33,7 @@ if __name__ == "__main__":
 
     # Static data files that will be read by each updater run
     pca_axes_filename = Path(static_data_dir, 'pca_components.tsv')
-    word_model_vector_filename = Path(static_data_dir, 'word_model.wv.pkl')
+    word_model_directory = static_data_dir
 
     # Input/output data directory for current run
     current_data_dir = Path(parent_dir, 'data', 'current_run')
@@ -52,16 +54,8 @@ if __name__ == "__main__":
     #                    Run the pipeline
     #===================================================================
 
-    # (1) Download XML tarball files
-    # ------------------------------------------------------------------
-
-    # Output dir where the downloaded files will be saved in
-    download_dir = Path(output_dir, 'downloaded_files')
-    os.makedirs(download_dir, exist_ok=True)  # If not exist yet, create it
-
-    download_xml_files(download_dir)
-    updater_log("NCBI tarball files downloaded\n")
-
+    # (1) Use an approved local dataset. Do not fetch a changing FTP listing.
+    download_dir = staged_archives()
 
     # (2) Find new papers in downloaded files and process them
     # ------------------------------------------------------------------
@@ -85,7 +79,7 @@ if __name__ == "__main__":
     num_new_papers = parse_new_papers(
         download_dir,
         prev_pmc_list_filename,
-        word_model_vector_filename,
+        word_model_directory,
         new_papers_dir,
         new_pmc_list_basename,
         new_embeddings_basename,
@@ -201,17 +195,6 @@ if __name__ == "__main__":
     updater_log("Minimized json plot file created\n")
 
 
-    # (8) Create kdtree-related pickle files for backend
-    # ------------------------------------------------------------------
-    updater_log("Creating pickled kd-tree files ...")
-
-    # Two output files that will be saved in `deployment_dir`:
-    pmc_pkl_filename = Path(deployment_dir, 'pmc_map.pkl')
-    kdtree_pkl_filename = Path(deployment_dir, 'kd_tree.pkl')
-
-    pickle_kd_tree(
-        merged_embeddings_filename,
-        pmc_pkl_filename, kdtree_pkl_filename
-    )
-
-    updater_log("Pickled kd-tree files created\n")
+    # (8) Export data-only arrays to the deployment directory.
+    export_papers(merged_embeddings_filename, deployment_dir)
+    updater_log("Paper index created")

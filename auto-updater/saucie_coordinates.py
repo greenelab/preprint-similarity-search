@@ -6,12 +6,12 @@ from pathlib import Path
 import sys
 
 import pandas as pd
-import rpy2.robjects as robjects
-from rpy2.robjects import pandas2ri
+import subprocess
+from tempfile import TemporaryDirectory
 
-server_path = Path("../server").resolve()
-sys.path.append(str(server_path)) # make SAUCIE package importable
-from SAUCIE import SAUCIE, Loader
+server_path = Path(__file__).resolve().parents[1] / "server"
+sys.path.append(str(server_path))
+from find_coordinates import load_encoder, project
 
 from utils import set_read_only
 
@@ -35,42 +35,30 @@ def generate_saucie_coordinates(
 
     new_papers_df = pd.read_csv(new_embeddings_filename, sep="\t")
 
-    # Load SAUCIE model and generate coordinates for new papers
-    saucie_model = SAUCIE(300, restore_folder="../server/saucie_model")
-    coordinates = saucie_model.get_embedding(
-        Loader(new_papers_df[[f"feat_{idx}" for idx in range(300)]].values)
+    coordinates = project(new_papers_df[[f"feat_{i}" for i in range(300)]].values,
+                          load_encoder())
+    additions = pd.DataFrame(coordinates, columns=["dim1", "dim2"]).assign(
+        document=new_papers_df.document.tolist(), journal=new_papers_df.journal.tolist()
+    )
+    landscape_df = pd.concat(
+        [pd.read_csv(old_pmc_tsne_filename, sep="\t"), additions],
+        sort=True, ignore_index=True,
     )
 
-    # Activate pandas to R dataframe conversion
-    pandas2ri.activate()
-
-    # Grab the SAUCIE updated coordinates
-    landscape_df = pd.read_csv(
-        old_pmc_tsne_filename,
-        sep="\t"
-    ).append(
-        pd.DataFrame(
-            coordinates,
-            columns=["dim1", "dim2"]
-        ).assign(
-            document=new_papers_df.document.tolist(),
-            journal=new_papers_df.journal.tolist(),
-        )[
-            ["dim1", "dim2", "journal", "document"]
-        ],
-        sort=True,
-    )
-
-    # Bin the data into squares
-    robjects.globalenv["data_df"] = robjects.conversion.py2rpy(landscape_df)
-    robjects.r.source("get_square_bins.R")
-    square_bin_plot_df = robjects.conversion.rpy2py(
-        robjects.globalenv["square_plot_df"]
-    )
+    # Keep the same ggplot2 binning algorithm in an isolated R process.
+    with TemporaryDirectory() as tmp:
+        points = Path(tmp, "points.tsv")
+        bins = Path(tmp, "bins.tsv")
+        landscape_df[["dim1", "dim2"]].to_csv(points, sep="\t", index=False)
+        subprocess.run(
+            ["Rscript", "--vanilla", Path(__file__).with_name("get_square_bins.R"), points, bins],
+            check=True,
+        )
+        square_bin_plot_df = pd.read_csv(bins, sep="\t")
 
     # Iterate through the squares and assign bin_id to data
     square_iterator = enumerate(square_bin_plot_df.iterrows())
-    mapped_data_df = pd.DataFrame([], columns=landscape_df.columns.tolist())
+    mapped = []
 
     for idx, (row_idx, square_bin) in square_iterator:
         top_left = (square_bin["xmin"], square_bin["ymax"])
@@ -80,12 +68,9 @@ def generate_saucie_coordinates(
             f"dim1 > {top_left[0]} and dim1 < {bottom_right[0]}"
         ).query(f"dim2 < {top_left[1]} and dim2 > {bottom_right[1]}")
 
-        mapped_data_df = mapped_data_df.append(
-            datapoints_df.assign(squarebin_id=idx).reset_index(drop=True),
-            ignore_index=True,
-            sort=True,
-        )
+        mapped.append(datapoints_df.assign(squarebin_id=idx))
 
+    mapped_data_df = pd.concat(mapped, ignore_index=True, sort=True)
     # Arrange columns in a fixed order:
     cols = ['dim1', 'dim2', 'journal', 'document', 'squarebin_id']
     mapped_data_df = mapped_data_df[cols]
