@@ -31,8 +31,10 @@ jobs:
         run: |
           # The original smart-open source distribution has pre-PEP 440 metadata.
           python -m pip install pip==24.0 setuptools==65.7.0 wheel==0.38.4
-          python -m pip install --no-build-isolation -r server/requirements.txt
+          # Prefer compatible wheels to newer spaCy extension source releases.
+          python -m pip install --prefer-binary --no-build-isolation -r server/requirements.txt
           python -m pip check
+          python -m pip list --format=freeze
       - name: Test the API with synthetic legacy data
         working-directory: server
         run: python -m unittest -v test_service
