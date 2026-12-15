@@ -24,7 +24,7 @@ def normalize_identifier(value):
     abort(400)
 
 
-def download(url, hosts, limit=DOCUMENT_LIMIT):
+def download(url, hosts, limit=DOCUMENT_LIMIT, *, optional_xml=False):
     """Only follow redirects to the provider selected by the caller."""
     for _ in range(4):
         parts = urlsplit(url)
@@ -34,7 +34,9 @@ def download(url, hosts, limit=DOCUMENT_LIMIT):
             if response.is_redirect:
                 url = urljoin(url, response.headers["Location"])
                 continue
-            if response.status_code == 404:
+            if response.status_code == 404 or (
+                optional_xml and (response.status_code == 403 or response.status_code >= 500)
+            ):
                 return None
             if response.status_code != 200:
                 abort(502)
@@ -77,7 +79,13 @@ def rxiv(doi):
         hosts = {f"www.{provider}.org", f"{provider}.org"}
         base = f"https://www.{provider}.org/content"
         day = date.fromisoformat(paper["date"]).strftime("%Y/%m/%d")
-        xml = download(f"{base}/early/{day}/{doi.split('/')[1]}.source.xml", hosts)
+        # XML is optional. Keep the provider's public PDF fallback, without
+        # swallowing redirect policy, rate limit or document size errors.
+        try:
+            xml = download(f"{base}/early/{day}/{doi.split('/')[1]}.source.xml",
+                           hosts, optional_xml=True)
+        except (requests.ConnectionError, requests.Timeout):
+            xml = None
         if xml and xml.lstrip().startswith((b"<?xml", b"<article", b"<!DOCTYPE article")):
             return xml, metadata, True
         pdf = download(f"{base}/{doi}v{paper['version']}.full.pdf", hosts)

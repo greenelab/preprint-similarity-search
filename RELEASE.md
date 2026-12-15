@@ -1,103 +1,105 @@
-# Staging, release and rollback
+# Hardening the installed service
 
-## Before merge
+Keep the existing server, outbound address, search index, word vectors, model,
+map and API paths. This is a manual update to a working installation. The
+scripts no longer provision hosts or refresh the corpus.
 
-1. Record the live API, updater and Pages commits, any local changes, Python
-   environments, language model, checkpoints, corpus version and plot. Preserve
-   a matched rollback copy and rehearse the restore in an isolated environment.
-2. Disable the old automatic pull, publish and VM startup jobs **on the hosts**
-   before merging. Changing repository cron templates cannot change installed
-   jobs. Remove repository write credentials from the serving host. Provision
-   OS patching separately. Merging still publishes the web client to Pages.
-3. Prepare a separate candidate installation. Keep the current service on its
-   approved data until the checks below pass. Never mix old and new model files.
-   Use synthetic or public samples for review. Never replay submitted text.
+## Before merging
 
-## Prepare a baseline without waiting for new PMC articles
+* On the API host, disable the installed `launch-updater-vm.bash` and
+  `update-data.bash` jobs. On the updater, disable `pkg-upgrade.bash` and
+  `run.bash`. Check timers and cloud schedules too. Verify the updater is
+  idle. Changing the cron templates cannot remove existing jobs. An old
+  script can pull master or overwrite live files before it sees this change.
+* Preserve the previous checkout, environment, configuration, data snapshot,
+  frontend plot and published site. Record the deployed Python and package
+  versions, English model version, submodule revision and local patches.
+  Schedule OS patching separately. Keep the legacy updater offline until its
+  data source and publication workflow have been reviewed.
+* A push to master publishes the client to GitHub Pages. Stage the candidate
+  API and client together first. Compare the plot to the installed snapshot.
+  Confirm the deployed client origin, including any custom domain. The API
+  defaults to `https://greenelab.github.io`. Set `PSS_CLIENT_ORIGIN` to the
+  exact origin without a trailing slash if needed.
+* Review remaining dependency advisories against the candidate environment.
+  Python 3.8 is [past upstream support](https://devguide.python.org/versions/).
+  Older TensorFlow, spaCy, scikit-learn and their dependencies constrain
+  updates, including Flask and Werkzeug. Passing these tests cannot establish
+  that this environment is fully patched. Record a risk decision before
+  exposing a candidate. Keep framework and index migrations separate.
 
-Use a reviewed checkout and Python 3.12 on Linux. From the checkout root run
-`bash server/deployment/setup.bash` once in a new release directory. This
-creates a venv and runs the offline tests. Activate it and change into server.
-Prepare a new empty candidate directory outside the checkout.
+## Stage a copy without customer traffic
 
-- Use the original trusted word-vector build to export an **already loaded**
-  word model. In that offline environment use
-  `artifacts.export_words(model, destination)`. It writes words.json and
-  words.npy. Verify the vocabulary order, shape and a sample of row values
-  against the source. If only an unverified serialized model remains, recover
-  the trusted training output first. No pickle loader runs in the service.
-- From the approved embeddings_full.tsv, call
-  `artifacts.export_papers(filename, destination)`. Copy the corresponding
-  journals.tsv and plot.json from that same release. The encoder is included
-  in the reviewed checkout. Its one-time regeneration tool checks the original
-  TensorFlow graph against NumPy using 128 synthetic vectors. Run it only with
-  the reviewed repository checkpoint in a separate maintainer environment.
-- Set `PSS_DATA_DIR` to the candidate directory, then run
-  `python tests.py /path/to/embeddings_full.tsv`. Compare more than these two
-  self-matches before approving a release. Generate a manifest using
-  `python release.py manifest "$PSS_DATA_DIR" > /path/to/candidate.sha256`.
-  Record its provenance and digest separately from data storage. A checksum
-  supplied by the same untrusted source cannot authenticate a release.
+1. Check out the reviewed commit in isolation. Use the pinned SAUCIE submodule
+   and reproduce the existing TensorFlow 2 compatibility edit in its
+   `utils.py` (replace `import tensorflow as tf` with the two lines below).
+   The Linux workflow exercises the same edit against the stored checkpoint.
 
-## Verify and serve
+   ```python
+   import tensorflow.compat.v1 as tf
+   tf.disable_eager_execution()
+   ```
 
-Install reviewed files under each immutable release directory, using
-server/data for the six data files. Place the independently approved manifest
-at server/SHA256SUMS. Use a dedicated unprivileged pss account with read-only
-access to code, venv, manifest and data. Run
-`python release.py verify data SHA256SUMS` and
-`gunicorn --check-config --preload wsgi:app` from server. The production
-entry point verifies data before listening. Keep each release intact while
-its workers are running. Use the supplied single-threaded synchronous worker
-configuration for spaCy memory zones. Never enable Flask debug mode.
+2. Prepare a **separate** environment using the installed scientific versions
+   and the same `en_core_web_sm` package. Compare with `server/requirements.txt`
+   before installing `server/requirements-web.txt`. Stop on unexpected changes
+   to the numerical, language or model packages. The Linux job tests a Python
+   3.8 reference build and uses older build tools for smart-open. Prefer a
+   verified environment copy or approved wheels on the host. Run `pip check`,
+   audit the final inventory, and remove unused telemetry integrations.
+3. Copy the four known-good files into the candidate's `server/data/`.
+   [Pickles must come from a trusted source](https://scikit-learn.org/stable/model_persistence.html#security-maintainability-limitations).
+   Independently approve and protect the checksum file. Generate it in the
+   trusted source directory in this order, never from an unverified candidate.
 
-- Compare representative public DOI, arXiv, XML, PDF and synthetic plain-text
-  searches with the approved baseline. Review top-ten IDs, ties, distances,
-  coordinates and the plot. The NLP model changed. Exact blockwise Euclidean
-  search reads the full paper matrix on each uncached request. Measure cold
-  and warm latency, peak memory, disk throughput, startup verification time
-  and concurrency on production-sized data before approving it.
-- Test Nginx configuration, TLS, host validation, no-store responses, limits,
-  proxy timeouts, CORS and error logs. Tune the proposed per-IP limit for
-  institutional NAT traffic. Only one browser origin is configured, defaulting
-  to https://greenelab.github.io. Use PSS_CLIENT_ORIGIN in isolated staging.
-  CORS does not authenticate public callers. The text endpoint accepts UTF-8
-  text/plain up to 1,000,000 bytes. Configure upstream logging and monitoring
-  to exclude bodies, query strings and document identifiers. Ensure temporary
-  storage and any core dumps are protected. The client looks up matching
-  public IDs with NCBI. Avoid sensitive inputs.
-- Use separate staging hosts for cutover checks. Provision the TLS certificate
-  and the pss account first. Install the proxy and Supervisor templates under
-  deployment only after review. Point /srv/pss/current at the approved
-  release, restart just the search service and verify it before shifting
-  traffic. Coordinate the matching plot through a separately reviewed Pages
-  change where needed. Confirm scheduled monitoring is enabled and failures
-  reach the on-call team. The scheduled job no longer files public issues.
+   ```bash
+   sha256sum journals.tsv kd_tree.pkl pmc_map.pkl word_model.wv.pkl > /protected/SHA256SUMS
+   ```
 
-## Future updates
+4. Use a dedicated worker identity without sudo, repository keys, cloud
+   credentials or write access to the checkout, environment, model and data.
+   Restrict access to VM metadata and unnecessary outbound services. Grant
+   only the directory traversal and read access needed under the installed
+   paths. Adapt `user=pss` and paths in the Supervisor template to the host.
+   Run the following as that identity on an isolated copy with sufficient
+   memory for one full model. This preflight reads the four checksums before
+   importing the app and runs a synthetic search without provider requests.
 
-[NCBI retired the legacy bulk distribution](https://pmc.ncbi.nlm.nih.gov/about/new-in-pmc/).
-Keep the old timer disabled. Validate the replacement PMC Cloud Service feed,
-licenses, record counts, XML naming, journal directories and checksums before
-resuming refreshes. This PR accepts reviewed local archives in the historical
-layout. It does not implement a new cloud importer.
+   ```bash
+   cd server
+   export PSS_PYTHON=/path/to/candidate/venv/bin/python
+   bash deployment/setup.bash /protected/SHA256SUMS
+   "$PSS_PYTHON" ./tests.py /path/to/matching/embeddings_full.tsv
+   ```
 
-On a separate Linux build host with R and ggplot2, run
-`bash auto-updater/deployment/setup.bash`. In auto-updater activate .venv.
-Provision the previous output under data/last_run/output with embeddings_full,
-global_token_counts, pmc_oa_file_list and pmc_tsne_square TSVs. Place
-pca_components.tsv, words.json and words.npy in data/static. Set
-PSS_PMC_ARCHIVES to an absolute read-only directory containing verified
-*.xml.tar.gz archives with journal/PMC-ID.xml entries. Run `bash run.bash`.
-It writes a new candidate directory, checks self-matches and produces a
-manifest. Review the inputs, counts, plot and manifest before promotion.
-Advance last_run only after approval. Retain rollback data and remove obsolete
-candidates under the team's retention policy.
+   The second command checks the first and last indexed papers when the
+   matching embeddings are available. Compare paper and journal rankings,
+   distances and coordinates against the previous version for fixed public
+   examples and synthetic text. CI uses a small generated index.
+5. Exercise the candidate through a loopback Gunicorn port and staged nginx
+   configuration. Keep one synchronous single-threaded worker for SIGALRM.
+   Check memory, initial load, recycling and timeouts. Confirm `nginx -t`,
+   certificate renewal, the exact browser origin and the built client.
+   Test a public DOI through the existing approved provider egress, including
+   the PDF path. Check arXiv, the map and metadata. Use only synthetic text
+   for `POST /text` (UTF-8 plain text, at most 1,000,000 bytes). Verify an
+   oversized body fails and request contents stay out of logs and tracing.
+   The app no longer caches raw submissions. Older NLP code can retain
+   vocabulary in process memory until worker recycling.
 
-## Rollback
+## Cutover and rollback
 
-Stop promotion on a mismatch, excessive latency or unexpected data handling.
-Route traffic back to the previous healthy instance or restore the previous
-release path, its service configuration, data and environment together and
-restart the search service. Restore the matching Pages artifact and verify a
-known public example. Leave automatic pulls disabled during recovery.
+After approval, switch code and environment together, keeping the same
+read-only data. Validate the installed nginx configuration before reloading.
+Reread Supervisor configuration and update only `gunicorn-app`. Verify the
+running revision, repeat the public and synthetic searches and check resource
+use. A greeting at `/` alone is insufficient. Confirm the published UI and
+the new **Monitor public search** workflow on master. Check a manual run,
+failure notifications and the next scheduled run. [Inactive public repositories
+can lose scheduled runs](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/disable-and-enable-workflows).
+The monitor uses only a public DOI and has no issue-writing permissions.
+
+If checks regress, restore the previous checkout, environment, configuration
+and matching data together. Restart only the affected service, restore the
+prior site if necessary and repeat the checks. Keep automated pulls and
+corpus updates disabled throughout rollback.

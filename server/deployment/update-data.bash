@@ -1,7 +1,22 @@
 #!/usr/bin/env bash
-# Stage and verify an immutable release without updating code or a live data path.
+# Verify a trusted copy in place. No pulling, loading pickle files or publishing.
 set -euo pipefail
-: "${1:?Supply the candidate data directory}"
-: "${2:?Supply a separately approved SHA256SUMS file}"
-python "$(dirname "$0")/../release.py" verify "$1" "$2"
-echo "Candidate verified. Follow RELEASE.md for staging and cutover."
+if [[ $# -ne 2 ]]; then
+    echo "Usage: $0 DATA_DIRECTORY APPROVED_SHA256SUMS (see RELEASE.md)" >&2
+    exit 2
+fi
+(
+    cd -- "$1" || exit 1
+    files=(journals.tsv kd_tree.pkl pmc_map.pkl word_model.wv.pkl)
+    for name in "${files[@]}"; do
+        [[ -f "$name" && -s "$name" && ! -L "$name" ]] || {
+            echo "Missing, empty or linked $name" >&2
+            exit 1
+        }
+    done
+    sha256sum "${files[@]}"
+) | cmp -s - "$2" || {
+    echo "Data verification failed. Stop before loading the model." >&2
+    exit 1
+}
+echo "All four data files match the approved snapshot."

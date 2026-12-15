@@ -10,28 +10,43 @@ permissions:
 
 jobs:
   test:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
+          submodules: true
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
-          python-version: '3.12'
-      - run: |
-          python -m pip install -r server/requirements.txt
-          python -m pip check
+          python-version: '3.8'
+      - name: Check scripts and the offline data gate
+        run: |
           python -m compileall -q server auto-updater
           for script in server/deployment/*.bash auto-updater/*.bash auto-updater/deployment/*.bash; do
             bash -n "$script"
           done
-      - run: python -m unittest -v test_service
-        working-directory: server
-      - name: Test candidate generation with synthetic XML and ggplot2
-        working-directory: auto-updater
+          bash server/deployment/test-verification.bash
+      - name: Install the existing numerical stack and compatible web packages
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends r-base-core r-cran-ggplot2
-          Rscript --vanilla -e 'library(ggplot2)'
-          python -m unittest -v test_update
+          # The original smart-open source distribution has pre-PEP 440 metadata.
+          python -m pip install pip==24.0 setuptools==65.7.0 wheel==0.38.4
+          python -m pip install --no-build-isolation -r server/requirements.txt
+          python -m pip check
+      - name: Test the API with synthetic legacy data
+        working-directory: server
+        run: python -m unittest -v test_service
+      - name: Load the original SAUCIE checkpoint
+        working-directory: server
+        run: |
+          # Mirror the documented TensorFlow compatibility edit in the disposable checkout.
+          sed -i 's/^import tensorflow as tf$/import tensorflow.compat.v1 as tf\ntf.disable_eager_execution()/' SAUCIE/utils.py
+          python - <<'PY'
+          import gensim
+          import numpy as np
+          import spacy
+          from find_coordinates import get_coordinates
+
+          coords = get_coordinates(np.ones((1, 300)))
+          assert np.isfinite([coords["x"], coords["y"]]).all()
+          PY

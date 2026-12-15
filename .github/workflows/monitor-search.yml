@@ -1,0 +1,25 @@
+name: Monitor public search
+on:
+  schedule:
+    - cron: '23 */12 * * *'
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  public-search:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check a public example without publishing the response
+        run: |
+          set -o pipefail
+          curl --fail --silent --show-error --max-time 260 \
+            https://api-pss.greenelab.com/doi/10.1101/2020.01.17.910703 |
+            jq -se '
+              length == 1 and (.[0] |
+                .paper_info.doi == "10.1101/2020.01.17.910703" and
+                (.paper_neighbors | length == 10 and all(.[]; (.distance | type) == "number")) and
+                (.journal_neighbors | length == 10 and all(.[]; (.distance | type) == "number")) and
+                (.coordinates.x | type) == "number" and (.coordinates.y | type) == "number")
+            ' > /dev/null

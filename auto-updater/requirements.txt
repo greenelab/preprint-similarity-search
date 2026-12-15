@@ -1,7 +1,15 @@
-# The updater runs offline and shares array and language-model formats.
-lxml==6.2.1
-numpy==2.3.5
-pandas==2.3.3
-scipy==1.18.1
-spacy==3.8.21
-en-core-web-sm @ https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl#sha256=1932429db727d4bff3deed6b34cfc05df17794f4a52eeb26cf8928f7c1a0fb85
+flask==1.1.2
+flask_restful==0.3.8
+gensim==3.8.3
+lxml==4.6.3
+numpy==1.19.5
+pandas==1.2.2
+PyMuPDF==1.18.8
+requests==2.25.1
+rpy2==3.4.2
+scikit-learn==0.22.1
+scipy==1.5.0
+six~=1.15.0
+smart-open==3.0.0
+spacy==3.0.3
+tensorflow==2.5.0

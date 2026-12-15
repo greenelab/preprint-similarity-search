@@ -1,5 +1,8 @@
 """Offline regression tests. Neither cloud credentials nor production data required."""
 import json
+import os
+import pickle
+import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -12,44 +15,67 @@ import pymupdf
 import requests
 from werkzeug.exceptions import BadGateway
 
+from sklearn.neighbors import KDTree
+
 import document_downloader as provider
-import find_knn
-import word_vectors
-from app_runner import app
-from artifacts import FEATURES, SearchIndex, export_papers, export_words, nearest
-from find_coordinates import get_coordinates
-from release import manifest, verify
+
+
+class WordVectors(dict):
+    vector_size = 300
+
+
+def tokens(text):
+    return [SimpleNamespace(lemma_=word) for word in text.split()]
+
+
+tokens.Defaults = SimpleNamespace(stop_words={"the"})
 
 
 class SearchTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        temp = TemporaryDirectory()
-        cls.addClassCleanup(temp.cleanup)
-        cls.data = Path(temp.name)
-        for module in (find_knn, word_vectors):
-            change = patch.object(module, "DATA_DIR", cls.data)
-            change.start()
-            cls.addClassCleanup(change.stop)
-        for function in (find_knn.index, word_vectors.models, find_knn.get_doi_neighbors):
-            function.cache_clear()
-            cls.addClassCleanup(function.cache_clear)
-        cls.vectors = np.random.default_rng(17).normal(size=(20, 300))
-        frame = pd.DataFrame(cls.vectors, columns=FEATURES)
-        frame.insert(0, "document", [f"PMC{i}" for i in range(20)])
-        frame.insert(0, "journal", [f"Journal{i}" for i in range(20)])
-        source = cls.data / "journals.tsv"
-        frame.to_csv(source, sep="\t", index=False)
-        export_papers(source, cls.data)
-        model = SimpleNamespace(index_to_key=["protein"], vectors=cls.vectors[5:6])
-        export_words(model, cls.data)
-        cls.client = app.test_client()
+        # Use the real on-disk layout and search code without opening local data.
+        # Model weights and NLP are tested separately in Linux CI and staging.
+        with TemporaryDirectory() as directory:
+            data = Path(directory, "data")
+            data.mkdir()
+            cls.vectors = np.random.RandomState(17).normal(size=(40, 300))
+            frame = pd.DataFrame(cls.vectors)
+            frame.insert(0, "document", [f"PMC{i}" for i in range(len(frame))])
+            frame.insert(0, "journal", [f"Journal{i}" for i in range(len(frame))])
+            frame.to_csv(data / "journals.tsv", sep="\t", index=False)
+            fixtures = {
+                "kd_tree.pkl": KDTree(cls.vectors),
+                "pmc_map.pkl": frame.document.to_dict(),
+                "word_model.wv.pkl": WordVectors(protein=cls.vectors[5], cell=cls.vectors[9]),
+            }
+            for name, fixture in fixtures.items():
+                (data / name).write_bytes(pickle.dumps(fixture))
+            model = MagicMock()
+            model.SAUCIE.return_value.get_embedding.return_value = [[1.0, 2.0]]
+            modules = {"spacy": SimpleNamespace(load=lambda *a, **kw: tokens), "SAUCIE": model}
+            previous = os.getcwd()
+            try:
+                os.chdir(directory)
+                with patch.dict(sys.modules, modules):
+                    import app_runner
+                    import find_knn
+                    import word_vectors
+                    cls.api = app_runner
+                    cls.search = find_knn
+                    cls.words = word_vectors
+            finally:
+                os.chdir(previous)
+        cls.client = cls.api.app.test_client()
+
+    def setUp(self):
+        self.api.get_doi_neighbors.cache.clear()
 
     def post(self, data, media="text/plain", **kwargs):
         return self.client.post("/text", data=data, content_type=media, **kwargs)
 
     def test_text_is_recomputed_and_never_echoed(self):
-        with patch.object(find_knn, "text_to_vector", wraps=word_vectors.text_to_vector) as convert:
+        with patch.object(self.search, "text_to_vector", wraps=self.words.text_to_vector) as convert:
             for _ in range(2):
                 response = self.post("protein")
                 self.assertEqual(response.status_code, 200)
@@ -61,7 +87,7 @@ class SearchTests(unittest.TestCase):
             self.assertEqual(convert.call_count, 2)
 
     def test_limits_and_errors(self):
-        with patch.object(find_knn, "get_text_neighbors") as lookup:
+        with patch.object(self.api, "get_text_neighbors") as lookup:
             self.assertEqual(self.post(" ").status_code, 400)
             self.assertEqual(self.post(b"\xff").status_code, 400)
             self.assertEqual(self.post("a" * 1_000_001).status_code, 413)
@@ -69,13 +95,13 @@ class SearchTests(unittest.TestCase):
             self.assertEqual(self.client.get("/debug-sentry").status_code, 404)
             lookup.assert_not_called()
             lookup.side_effect = ValueError("private sample")
-            with self.assertLogs(app.logger, level="ERROR") as logs:
+            with self.assertLogs(self.api.app.logger, level="ERROR") as logs:
                 response = self.post("private sample")
             self.assertEqual(response.status_code, 500)
-            self.assertNotIn("private sample", str(logs.output) + response.text)
+            self.assertNotIn("private sample", str(logs.output) + response.get_data(as_text=True))
 
     def test_origin_policy(self):
-        for origin in ("https://example.org", app.config["CLIENT_ORIGIN"]):
+        for origin in ("https://example.org", self.api.app.config["CLIENT_ORIGIN"]):
             response = self.client.options("/text", headers={"Origin": origin})
             self.assertEqual(response.headers.get("Access-Control-Allow-Origin"),
                              None if origin == "https://example.org" else origin)
@@ -130,34 +156,64 @@ class SearchTests(unittest.TestCase):
                 provider.download("https://arxiv.org/pdf/2001.12345", {"arxiv.org"})
             self.assertEqual(get.call_count, 2)
 
-    def test_exact_distances_across_blocks(self):
-        query = self.vectors[9:10]
+    def test_search_ranking_and_token_mean(self):
+        query = self.words.text_to_vector("the protein cell protein unknown")
+        expected = (self.vectors[5] * 2 + self.vectors[9]) / 3
+        np.testing.assert_allclose(query[0], expected)
         distances = np.linalg.norm(self.vectors - query, axis=1)
-        actual = nearest(query, self.vectors, block_size=3)
-        self.assertEqual([i for _, i in actual], list(np.argsort(distances)[:10]))
-        np.testing.assert_allclose([d for d, _ in actual], np.sort(distances)[:10])
-        self.assertTrue(np.isfinite(list(get_coordinates(query).values())).all())
+        papers = self.search.get_paper_knn(query)
+        self.assertEqual([p["pmcid"] for p in papers],
+                         [f"PMC{i}" for i in np.argsort(distances)[:10]])
+        np.testing.assert_allclose([p["distance"] for p in papers], np.sort(distances)[:10])
 
-    def test_release_integrity(self):
-        plot = self.data / "plot.json"
-        plot.write_text('[{"x": 1}]')
-        approved = self.data / "SHA256SUMS"
-        approved.write_text(manifest(self.data))
-        verify(self.data, approved)
-        plot.write_text('[{"x": 2}]')
-        with self.assertRaises(ValueError):
-            verify(self.data, approved)
-        plot.unlink()
-        with self.assertRaises(ValueError):
-            verify(self.data, approved)
+    def test_xml_unavailable_uses_published_pdf(self):
+        doi = "10.1101/833400"
+        record = dict(doi=doi, title="Example", authors="A", date="2020-04-10", version="2")
 
-    def test_reject_mismatched_data(self):
-        with TemporaryDirectory() as directory:
-            root = Path(directory)
-            np.save(root / "papers.npy", self.vectors)
-            np.save(root / "pmc.npy", ["PMC1"])
-            with self.assertRaises(ValueError):
-                SearchIndex(root)
+        def reply(status, data=b""):
+            response = MagicMock(is_redirect=False, status_code=status)
+            response.__enter__.return_value = response
+            response.iter_content.return_value = [data]
+            return response
+
+        metadata = json.dumps({"collection": [record]}).encode()
+        for unavailable in (reply(403), reply(404), reply(503), requests.Timeout()):
+            with self.subTest(reason=unavailable), patch.object(
+                provider.requests, "get", side_effect=[
+                    reply(200, metadata), unavailable, reply(200, b"pdf")
+                ]
+            ) as get:
+                content, _, xml = provider.get_doi_content(doi)
+                self.assertFalse(xml)
+                self.assertEqual(content, b"pdf")
+                self.assertEqual(get.call_args.args[0],
+                                 f"https://www.biorxiv.org/content/{doi}v2.full.pdf")
+        with patch.object(provider.requests, "get",
+                          side_effect=[reply(200, metadata), reply(429)]) as get:
+            with self.assertRaises(BadGateway):
+                provider.get_doi_content(doi)
+            self.assertEqual(get.call_count, 2)
+
+    def test_parser_bounds(self):
+        from werkzeug.exceptions import UnprocessableEntity
+        for data, xml in [(b"broken", True), (b"invalid", False), (b"%PDF-incomplete", False)]:
+            with self.assertRaises(UnprocessableEntity):
+                self.words.parse_content(data, xml)
+        with self.assertRaises(UnprocessableEntity):
+            self.words.bounded_text(["x" * 999999, "y"], " ")
+        with patch.object(pymupdf, "open") as opened:
+            opened.return_value.__enter__.return_value = SimpleNamespace(needs_pass=False, page_count=251)
+            with self.assertRaises(UnprocessableEntity):
+                self.words.parse_content(b"%PDF-test", False)
+
+    def test_timeout_restores_alarm(self):
+        import signal
+        previous = signal.getsignal(signal.SIGALRM)
+        with patch.object(self.search, "text_to_vector",
+                          side_effect=lambda text: os.kill(os.getpid(), signal.SIGALRM)):
+            response = self.post("protein")
+        self.assertEqual(response.status_code, 504)
+        self.assertEqual(signal.getsignal(signal.SIGALRM), previous)
 
 
 if __name__ == "__main__":

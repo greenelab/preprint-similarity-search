@@ -24,7 +24,7 @@ Deeper orange squares will be papers that correlate more with the orange keyword
 
 ### Maintainer guide
 
-See [Release and rollback](RELEASE.md) before merging. This revision changes
-the model data format and update process. Existing installations can run
-scheduled pulls. Disable them before any change to master. Client build
-instructions are in the [frontend guide](frontend/README.md).
+See [Release and rollback](RELEASE.md) before merging. Keep the current
+search data and model. Pause the old scheduled pulls and updater jobs on
+both hosts before changing master. See the [frontend guide](frontend/README.md)
+for local build instructions.

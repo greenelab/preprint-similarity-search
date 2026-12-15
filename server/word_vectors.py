@@ -1,19 +1,18 @@
-from functools import lru_cache
+import pickle
 
 import lxml.etree as ET
 import numpy as np
-import pymupdf
 import spacy
+import pymupdf
+
 from flask import abort
 
-from artifacts import WordVectors
-from settings import DATA_DIR
+disabled_pipelines = ["parser", "ner"]
+nlp = spacy.load("en_core_web_sm", disable=disabled_pipelines)
+stop_words = nlp.Defaults.stop_words
 
-
-@lru_cache(maxsize=1)
-def models():
-    return spacy.load("en_core_web_sm", disable=["parser", "ner"]), WordVectors(DATA_DIR)
-
+with open("data/word_model.wv.pkl", "rb") as wv_fh:
+    word_model_wv = pickle.load(wv_fh)
 
 filter_tag_list = [
     "sc",
@@ -37,21 +36,41 @@ filter_tag_list = [
 
 
 def text_to_vector(text):
-    if not text.strip() or len(text) > 1_000_000:
+    """
+    Parses input plain text and returns a numpy vector based on the
+    pre-loaded `word_model_wv`.
+
+    Args:
+      * text: plain text string
+    """
+
+    if len(text) > 1_000_000:
         abort(422)
-    nlp, words = models()
-    total = np.zeros(words.vector_size)
-    count = 0
-    # Discard temporary vocabulary and string-store entries after this request.
-    with nlp.memory_zone():
-        for token in nlp(text):
-            lemma = token.lemma_
-            if lemma in words and lemma not in nlp.Defaults.stop_words:
-                total += words[lemma]
-                count += 1
-    if not count:
+
+    tokens = list(
+        map(
+            lambda x: x.lemma_,
+            filter(
+                lambda tok: tok.lemma_ in word_model_wv
+                and tok.lemma_ not in stop_words,
+                nlp(text),
+            ),
+        )
+    )
+
+    num_tokens = len(tokens)
+    # Generate error message if no valid tokens are found
+    if num_tokens == 0:
         abort(400)
-    return (total / count)[np.newaxis, :]
+
+    # Calculate the mean of all token vectors and convert it to a vector
+    # whose shape is accepted by KNN search function.
+    vec = np.zeros(word_model_wv.vector_size)
+    for tok in tokens:
+        vec += word_model_wv[tok]
+    vec = (vec / num_tokens)[np.newaxis, :]
+
+    return vec
 
 
 def parse_content(content, is_xml=True):
