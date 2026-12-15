@@ -15,6 +15,7 @@ In both cases, the closest neighbor should be the input paper itself.
 Use PSS_DATA_DIR to select a staged dataset.
 """
 
+import os
 import sys
 
 import numpy as np
