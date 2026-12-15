@@ -44,7 +44,8 @@ filter_tags = [
     "tr",
     "td",
 ]
-parser = ET.XMLParser(encoding="UTF-8", recover=True)
+parser = ET.XMLParser(encoding="UTF-8", recover=True, resolve_entities=False,
+                      load_dtd=False, no_network=True)
 stop_words = nlp.Defaults.stop_words
 
 

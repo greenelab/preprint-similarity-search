@@ -1,0 +1,54 @@
+name: Search service
+on:
+  push:
+    branches: [master]
+  pull_request:
+    branches: [master]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+          submodules: true
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.8'
+      - name: Check scripts and the offline data gate
+        run: |
+          python -m compileall -q server auto-updater
+          for script in server/deployment/*.bash auto-updater/*.bash auto-updater/deployment/*.bash; do
+            bash -n "$script"
+          done
+          bash server/deployment/test-verification.bash
+      - name: Install the existing numerical stack and compatible web packages
+        run: |
+          # The original smart-open source distribution has pre-PEP 440 metadata.
+          python -m pip install pip==24.0 setuptools==65.7.0 wheel==0.38.4
+          # Prefer compatible wheels to newer spaCy extension source releases.
+          python -m pip install --prefer-binary --no-build-isolation -r server/requirements.txt
+          python -m pip check
+          python -m pip list --format=freeze
+      - name: Test the API with synthetic legacy data
+        working-directory: server
+        run: python -m unittest -v test_service
+      - name: Load the original SAUCIE checkpoint
+        working-directory: server
+        run: |
+          # Mirror the documented TensorFlow compatibility edit in the disposable checkout.
+          sed -i 's/^import tensorflow as tf$/import tensorflow.compat.v1 as tf\ntf.disable_eager_execution()/' SAUCIE/utils.py
+          python - <<'PY'
+          import gensim
+          import numpy as np
+          import spacy
+          from find_coordinates import get_coordinates
+
+          coords = get_coordinates(np.ones((1, 300)))
+          assert np.isfinite([coords["x"], coords["y"]]).all()
+          PY

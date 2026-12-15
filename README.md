@@ -21,3 +21,10 @@ The map also incorporates a set of 50 [principal components](https://en.wikipedi
 Each PC represents two high level concepts characterized by keywords of various strengths, illustrated in the word cloud thumbnails above the map.
 Select a thumbnail to color the map by that PC.
 Deeper orange squares will be papers that correlate more with the orange keywords in the image, and vice versa for blue.
+
+### Maintainer guide
+
+See [Release and rollback](RELEASE.md) before merging. Keep the current
+search data and model. Pause the old scheduled pulls and updater jobs on
+both hosts before changing master. See the [frontend guide](frontend/README.md)
+for local build instructions.

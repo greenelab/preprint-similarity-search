@@ -1,52 +1,77 @@
-from flask import Flask, request
-from flask_cors import CORS
-from flask_restful import Resource, Api
+"""Search API. Keep user text out of shared caches and error reports."""
+import os
+
+from flask import Flask, abort, jsonify, request
+from werkzeug.exceptions import HTTPException
+
+from document_downloader import normalize_identifier
 from find_knn import get_doi_neighbors, get_text_neighbors
 
-
-# Sentry config
-import sentry_sdk
-from sentry_sdk.integrations.flask import FlaskIntegration
-
-sentry_sdk.init(
-    dsn="https://b1183a2fe86f4a8f951e9bb67341c07f@o7983.ingest.sentry.io/5407669",
-    integrations=[FlaskIntegration()],
+app = Flask(__name__)
+app.config.update(
+    MAX_CONTENT_LENGTH=1_000_000,
+    CLIENT_ORIGIN=os.environ.get("PSS_CLIENT_ORIGIN", "https://greenelab.github.io"),
 )
 
 
-# Create app
-app = Flask(__name__)
-CORS(app)
-api = Api(app)
+@app.after_request
+def protect_response(response):
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    response.vary.add("Origin")
+    origin = request.headers.get("Origin")
+    if origin and origin == app.config["CLIENT_ORIGIN"]:
+        response.headers["Access-Control-Allow-Origin"] = origin
+        response.headers["Access-Control-Allow-Methods"] = "GET, POST, OPTIONS"
+        response.headers["Access-Control-Allow-Headers"] = "Content-Type"
+    return response
 
 
-# Quick test
+@app.errorhandler(HTTPException)
+def client_error(error):
+    response = error.get_response()
+    response.data = jsonify(message=error.name).data
+    response.content_type = "application/json"
+    return response
+
+
+@app.errorhandler(Exception)
+def internal_error(error):
+    # Some library exceptions contain the input. Only record the exception class.
+    app.logger.error("Search failed (%s)", type(error).__name__)
+    return jsonify(message="Search unavailable"), 500
+
+
 @app.route("/")
 def index():
     return "Hello from API server\n"
 
 
-class JournalRecommendation(Resource):
-    def get(self, user_doi):
-        neighbors = get_doi_neighbors(user_doi)
-        return neighbors
+@app.route("/doi/<path:user_doi>")
+def recommendation(user_doi):
+    identifier = normalize_identifier(user_doi)
+    return get_doi_neighbors(identifier)
 
 
-api.add_resource(JournalRecommendation, "/doi/<path:user_doi>")
-
-
-# Route for plain text parser
-@app.route("/text", methods=['POST'])
+@app.route("/text", methods=["POST"])
 def text_parser():
-    text = request.get_data(as_text=True)
+    if request.mimetype not in ("", "text/plain") or request.headers.get("Content-Encoding"):
+        abort(415)
+    limit = app.config["MAX_CONTENT_LENGTH"]
+    if request.content_length is not None and request.content_length > limit:
+        abort(413)
+    body = request.stream.read(limit + 1)
+    if len(body) > limit:
+        abort(413)
+    try:
+        text = body.decode("utf-8")
+    except UnicodeDecodeError:
+        abort(400)
+    if not text.strip():
+        abort(400)
     return get_text_neighbors(text)
 
 
-# Sentry verification
-@app.route("/debug-sentry")
-def trigger_error():
-    division_by_zero = 1 / 0
-
-
 if __name__ == "__main__":
-    app.run()
+    app.run(threaded=False)

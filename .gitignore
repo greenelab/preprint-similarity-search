@@ -9,3 +9,7 @@ server/data
 
 # auto_updater data directory
 auto-updater/data
+
+/venv/
+/auto-updater/.venv/
+/server/SHA256SUMS

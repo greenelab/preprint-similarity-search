@@ -1,14 +1,11 @@
-from io import BytesIO
 import pickle
 
 import lxml.etree as ET
 import numpy as np
 import spacy
-import fitz
+import pymupdf
 
-from flask_restful import abort
-
-from utils import server_log
+from flask import abort
 
 disabled_pipelines = ["parser", "ner"]
 nlp = spacy.load("en_core_web_sm", disable=disabled_pipelines)
@@ -37,8 +34,6 @@ filter_tag_list = [
     "td",
 ]
 
-parser = ET.XMLParser(encoding="UTF-8", recover=True)
-
 
 def text_to_vector(text):
     """
@@ -48,6 +43,9 @@ def text_to_vector(text):
     Args:
       * text: plain text string
     """
+
+    if len(text) > 1_000_000:
+        abort(422)
 
     tokens = list(
         map(
@@ -63,9 +61,7 @@ def text_to_vector(text):
     num_tokens = len(tokens)
     # Generate error message if no valid tokens are found
     if num_tokens == 0:
-         message = "Valid tokens not found in user input"
-         server_log(f"{message}\n")
-         abort(400, message=message)
+        abort(400)
 
     # Calculate the mean of all token vectors and convert it to a vector
     # whose shape is accepted by KNN search function.
@@ -78,38 +74,35 @@ def text_to_vector(text):
 
 
 def parse_content(content, is_xml=True):
-    """
-    Parses input content and returns a vector based on the pre-loaded
-    `word_model_wv`.
-
-    Args:
-      * content: an XML or PDF file's content
-      * is_xml: a boolean indicating whether `content` is in XML format
-    """
-
     if is_xml:
-        biorxiv_xpath_str = (
-            "//abstract/p|//abstract/title|//body/sec//p|//body/sec//title"
-        )
-
-        # Parse the xml document
-        root = ET.fromstring(content, parser=parser)
-
-        # Process xml without specified tags
+        parser = ET.XMLParser(resolve_entities=False, no_network=True, load_dtd=False)
+        try:
+            root = ET.fromstring(content, parser)
+        except ET.XMLSyntaxError:
+            abort(422)
         ET.strip_tags(root, *filter_tag_list)
-        all_text = root.xpath(biorxiv_xpath_str)
-        all_text = list(map(lambda x: "".join(list(x.itertext())), all_text))
-        all_text = " ".join(all_text)
+        nodes = root.xpath("//abstract/p|//abstract/title|//body/sec//p|//body/sec//title")
+        pieces = ("".join(node.itertext()) for node in nodes)
+        text = bounded_text(pieces, " ")
     else:
-        # Have a faux file stream for parsing
-        text_to_process = BytesIO(content)
+        if not content.startswith(b"%PDF-"):
+            abort(422)
+        try:
+            with pymupdf.open(stream=content, filetype="pdf") as document:
+                if document.needs_pass or document.page_count > 250:
+                    abort(422)
+                text = bounded_text((page.get_text() for page in document), "")
+        except (pymupdf.FileDataError, RuntimeError, ValueError):
+            abort(422)
+    return text_to_vector(text)
 
-        # Use this function to write pdf text to the file stream
-        pdf_parser = fitz.open(stream=text_to_process, filetype="pdf")
 
-        # Convert PDF content to plain text
-        all_text = ""
-        for page in pdf_parser:
-            all_text += page.getText()
-
-    return text_to_vector(all_text)
+def bounded_text(pieces, separator):
+    length = 0
+    chunks = []
+    for piece in pieces:
+        length += len(piece) + (len(separator) if chunks else 0)
+        if length > 1_000_000:
+            abort(422)
+        chunks.append(piece)
+    return separator.join(chunks)

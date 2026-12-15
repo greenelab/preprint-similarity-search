@@ -3,16 +3,12 @@
 import cachetools.func
 from settings import CACHE_TTL_SECS, CACHE_MAX_SIZE
 import numpy as np
-import pandas as pd
-import pickle
-
-from sklearn.neighbors import KNeighborsClassifier
 
 from document_downloader import get_doi_content
 from find_coordinates import get_coordinates
 from utils import (
     get_journal_model, get_paper_model, get_pmc_map,
-    server_log, timeout
+    timeout
 )
 from word_vectors import parse_content, text_to_vector
 
@@ -37,22 +33,12 @@ def get_doi_neighbors(user_doi):
       * user_doi: biorxiv DOI
     """
 
-    server_log(f"Received user DOI ({user_doi})")
-
     content, paper_metadata, xml_found = get_doi_content(user_doi)
-    file_type = 'XML' if xml_found else 'PDF'
-
-    server_log(f"Downloaded {file_type} content of {user_doi}")
-
     query_vec = parse_content(content, is_xml=xml_found)
-
-    server_log(f"Start searching {user_doi}")
 
     paper_knn = get_paper_knn(query_vec)
     journal_knn = get_journal_knn(query_vec)
     coordinates = get_coordinates(query_vec)
-
-    server_log(f"Finished searching {user_doi}\n")
 
     return {
         "paper_neighbors": paper_knn,
@@ -63,7 +49,7 @@ def get_doi_neighbors(user_doi):
     }
 
 
-@cachetools.func.ttl_cache(ttl=CACHE_TTL_SECS, maxsize=CACHE_MAX_SIZE)
+@timeout(seconds=240)
 def get_text_neighbors(user_text):
     """
     Find the closest papers and journals given an input plain text.
@@ -71,16 +57,11 @@ def get_text_neighbors(user_text):
       * user_text: user's input plain text
     """
 
-    server_log("Received user's plain text")
     query_vec = text_to_vector(user_text)
-
-    server_log(f"Start plain text searching")
 
     paper_knn = get_paper_knn(query_vec)
     journal_knn = get_journal_knn(query_vec)
     coordinates = get_coordinates(query_vec)
-
-    server_log(f"Finished plain text searching\n")
 
     return {
         "paper_neighbors": paper_knn,

@@ -6,8 +6,15 @@ const textServer = "https://api-pss.greenelab.com/text";
 // get neighbor and coordinate data from backend
 export const getNeighbors = async ({ doi, text }) => {
   // look up data from backend
-  const url = text ? textServer : doiServer + "/" + doi;
-  const options = { method: text ? "POST" : "GET", body: text || null };
+  const url = text ? textServer : doiServer + "/" + doi.split("/").map(encodeURIComponent).join("/");
+  const options = {
+    method: text ? "POST" : "GET",
+    body: text || null,
+    cache: "no-store",
+    credentials: "omit",
+    redirect: "error",
+    referrerPolicy: "no-referrer",
+  };
   const response = await fetch(url, options);
   if (!response.ok) throw new Error();
   const neighbors = await response.json();

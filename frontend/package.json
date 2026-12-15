@@ -1,6 +1,6 @@
 {
   "name": "preprint-similarity-search",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "homepage": ".",
   "dependencies": {
     "@fortawesome/fontawesome-svg-core": "^1.2.36",
@@ -8,22 +8,29 @@
     "@fortawesome/free-regular-svg-icons": "^5.15.4",
     "@fortawesome/free-solid-svg-icons": "^5.15.4",
     "@fortawesome/react-fontawesome": "^0.1.16",
-    "@sentry/react": "^6.14.3",
     "@tippyjs/react": "^4.2.6",
     "color": "^4.0.1",
     "react": "^17.0.2",
     "react-dom": "^17.0.2",
-    "react-popper": "^2.2.5",
-    "react-scripts": "4.0.3"
+    "react-popper": "^2.2.5"
   },
   "scripts": {
-    "start": "react-scripts start",
-    "build": "react-scripts build",
-    "test": "react-scripts test",
-    "fresh": "rm -rf node_modules && rm yarn.lock && yarn cache clean && yarn install"
+    "start": "rsbuild dev --host 127.0.0.1",
+    "build": "rsbuild build"
   },
   "browserslist": [
     ">0.1%",
     "not dead"
-  ]
+  ],
+  "engines": {
+    "node": ">=24"
+  },
+  "devDependencies": {
+    "@rsbuild/core": "2.3.10",
+    "@rsbuild/plugin-react": "2.1.1",
+    "@rsbuild/plugin-svgr": "2.0.7"
+  },
+  "overrides": {
+    "css-what": "8.1.0"
+  }
 }

@@ -5,27 +5,28 @@ import pickle
 import signal
 
 from datetime import datetime
-from flask_restful import abort
+from flask import abort
 from functools import wraps
 from sklearn.neighbors import KNeighborsClassifier
 
 
-def timeout(seconds=120, message="API server timeout"):
+def timeout(seconds=120):
     """
     Timeout decorator, based on: https://stackoverflow.com/questions/2281850/
     """
 
     def decorator(func):
         def _handle_timeout(signum, frame):
-            abort(500, message=message)
+            abort(504)
 
         def wrapper(*args, **kwargs):
-            signal.signal(signal.SIGALRM, _handle_timeout)
+            previous = signal.signal(signal.SIGALRM, _handle_timeout)
             signal.alarm(seconds)
             try:
                 result = func(*args, **kwargs)
             finally:
                 signal.alarm(0)
+                signal.signal(signal.SIGALRM, previous)
             return result
 
         return wraps(func)(wrapper)
