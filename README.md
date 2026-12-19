@@ -1,23 +1,39 @@
 # Preprint Similarity Search
 
-[⭐ OPEN THE APP](https://greenelab.github.io/preprint-similarity-search/) to start using the tool right away
+[Interactive archive](https://greenelab.github.io/preprint-similarity-search/) ·
+[Paper in PLOS Biology](https://doi.org/10.1371/journal.pbio.3001470) ·
+[AnnoRxiver research code](https://github.com/greenelab/annorxiver)
 
-[📜 READ THE MANUSCRIPT](http://greenelab.github.io/annorxiver_manuscript) for technical details on the machine learning model behind the tool
+We retired the public search service. Preprint Similarity Search used the text of
+a bioRxiv or medRxiv preprint to find similar papers, suggest journals and
+place the preprint on a map of PubMed Central.
 
-[🤖 USE THE API](https://api-pss.greenelab.com/doi/10.1101/833400) like `https://api-pss.greenelab.com/doi/YOUR-DOI`
+The archive replays one published search. It includes the six papers and ten
+journals shown in [Figure 4](https://doi.org/10.1371/journal.pbio.3001470.g004)
+and a browsable 511-square map. The example uses only local files. It does
+not accept new submissions, contact a search service or load analytics.
 
-Based on the work and classifiers in the [AnnoRxiver project](http://github.com/greenelab/annorxiver/)
+## Run locally
 
-### About
+Open [docs/index.html](docs/index.html) in a local checkout or serve
+the folder from the repository root with Python 3.
 
-This tool uses a machine learning model trained on 2.3 million [PubMed Central open access documents](https://www.ncbi.nlm.nih.gov/pmc/tools/openftlist/) 
-to find similar papers and journals based on the textual content of your [bioRxiv](https://www.biorxiv.org/) or [medRxiv](https://www.medrxiv.org/) preprint.
-These results can be used as a starting point when searching for a place to publish your paper.
+```sh
+python3 -m http.server 8000 --bind 127.0.0.1 --directory docs
+```
 
-The tool also provides a "map" of the PubMed Central documents, grouped into bins based on similar textual content, and shows you where your preprint 
-falls on the map. Select a square to learn more about the papers in that bin.
+Visit <http://127.0.0.1:8000/> and select **Play example**. Choose Papers,
+Journals or Map to inspect a result directly. Select a square or use the
+arrow keys to explore the map. Home returns to the example preprint. Switch
+between paper density and the first principal component (PC1).
 
-The map also incorporates a set of 50 [principal components](https://en.wikipedia.org/wiki/Principal_component_analysis) (PCs) generated from bio/medRxiv.
-Each PC represents two high level concepts characterized by keywords of various strengths, illustrated in the word cloud thumbnails above the map.
-Select a thumbnail to color the map by that PC.
-Deeper orange squares will be papers that correlate more with the orange keywords in the image, and vice versa for blue.
+To restore the historical application, follow the
+[setup guide](https://greenelab.github.io/preprint-similarity-search/run.html)
+or open [docs/run.html](docs/run.html) locally. Full search needs a trusted
+matching data snapshot and a legacy scientific environment. The four runtime
+data files are outside Git. The original service code and updater remain
+available for reference. The historical host scripts assume production
+cloud resources and should not be used for local setup.
+
+See [ARCHIVE.md](ARCHIVE.md) for data provenance, verification and the
+GitHub Pages handoff.
