@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta name="referrer" content="no-referrer">
+  <meta name="theme-color" content="#ffcc80">
+  <link rel="icon" href="book.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="archive.css">
+  <title>Preprint Similarity Search · Interactive archive</title>
+  <meta name="description" content="Replay a published bioRxiv search, compare journal matches and explore a saved map of 2.36 million papers from PubMed Central.">
+  <script defer src="landscape.js"></script>
+  <script defer src="demo.js"></script>
+</head>
+<body>
+<a class="skip" href="#example">Skip to example</a>
+<header>
+  <div class="wrap mast">
+    <a class="brand" href="./index.html">
+      <img src="book.svg" width="58" height="58" alt="">
+      <span>Preprint<small>Similarity Search</small></span>
+    </a>
+    <nav aria-label="Project">
+      <a href="https://doi.org/10.1371/journal.pbio.3001470">Read the paper</a>
+      <a href="https://github.com/greenelab/preprint-similarity-search">GitHub</a>
+      <a href="run.html">Run it yourself</a>
+    </nav>
+  </div>
+</header>
+<main class="wrap">
+  <div class="intro">
+    <p class="eyebrow">Greene Lab &nbsp; / &nbsp; Software archive</p>
+    <h1>Where does a preprint fit in the literature?</h1>
+    <p>Preprint Similarity Search compared the text of a bioRxiv or medRxiv preprint with millions of published papers. It suggested related reading and journals to consider for submission.</p>
+    <p class="notice">We retired the public search service. This example runs entirely in your browser using saved results.</p>
+  </div>
+  <section class="example" id="example" aria-labelledby="demo-heading">
+    <div class="sidebar">
+      <h2 id="demo-heading">Your preprint</h2>
+      <div class="doi"><span>10.1101/2020.05.03.066597</span>
+        <svg fill="none" stroke="#21190f" stroke-width="2.7" viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><circle cx="10" cy="10" r="6.5"/><path d="M15 15l6 6"/></svg>
+      </div>
+      <p class="title"><a href="https://doi.org/10.1101/2020.05.03.066597">Correcting for experiment-specific variability in expression compendia can remove underlying signals</a></p>
+      <p class="meta">Lee, Park, Doing, Hogan &amp; Greene<br>bioRxiv · 2020</p>
+      <div class="playback" hidden>
+        <button type="button" id="play">Play example</button>
+        <span id="position"></span>
+      </div>
+      <p class="narrative" role="status"></p>
+    </div>
+    <div class="results">
+      <div class="steps" role="group" aria-label="Explore a saved result" hidden>
+        <button type="button" aria-controls="papers">1 &nbsp; Papers</button>
+        <button type="button" aria-controls="journals">2 &nbsp; Journals</button>
+        <button type="button" aria-controls="map">3 &nbsp; Map</button>
+      </div>
+      <section class="view" id="papers" aria-labelledby="papers-heading">
+        <h2 id="papers-heading">Most similar papers</h2>
+        <p class="hint">The six matches shown in the original example, ranked by similarity.</p>
+        <ol class="ranking">
+          <li><a href="https://doi.org/10.1093/gigascience/giaa117">Correcting for experiment-specific variability in expression compendia can remove underlying signals</a><small>Lee et al. · GigaScience · 2020</small></li>
+          <li><a href="https://doi.org/10.1186/s13059-014-0527-7">The importance of study design for detecting differentially abundant features in high-throughput experiments</a><small>Luo et al. · Genome Biology · 2014</small></li>
+          <li><a href="https://doi.org/10.1177/0748730420934672">TimeTrial: An Interactive Application for Optimizing the Design and Analysis of Transcriptomic Time-Series Data in Circadian Biology Research</a><small>Ness-Cohn et al. · Journal of Biological Rhythms · 2020</small></li>
+          <li><a href="https://doi.org/10.1186/s12859-020-03743-8">NormiRazor: tool applying GPU-accelerated computing for determination of internal references in microRNA transcription studies</a><small>Grabia et al. · BMC Bioinformatics · 2020</small></li>
+          <li><a href="https://doi.org/10.1371/journal.pone.0227760">A graph-based algorithm for RNA-seq data normalization</a><small>Tran et al. · PLOS ONE · 2020</small></li>
+          <li><a href="https://doi.org/10.1371/journal.pone.0004001">TranscriptomeBrowser: A Powerful and Flexible Toolbox to Explore Productively the Transcriptional Landscape of the Gene Expression Omnibus Database</a><small>Lopez et al. · PLOS ONE · 2008</small></li>
+        </ol>
+      </section>
+      <section class="view" id="journals" aria-labelledby="journals-heading">
+        <h2 id="journals-heading">Most similar journals</h2>
+        <p class="hint">The model compared the preprint with the average text embedding of papers in each journal.</p>
+        <ol class="ranking">
+          <li>Journal of Computational Biology</li><li>Bioinformatics</li>
+          <li>BioData Mining</li><li>Scientific Data</li><li>BMC Bioinformatics</li>
+          <li>Source Code for Biology and Medicine</li><li>Briefings in Bioinformatics</li>
+          <li>Nature Machine Intelligence</li><li>Patterns</li><li>GigaScience</li>
+        </ol>
+      </section>
+      <section class="view" id="map" aria-labelledby="map-heading">
+        <h2 id="map-heading">Map of PubMed Central</h2>
+        <p class="hint">Each square groups papers with similar language. The red dot marks the preprint’s square.</p>
+        <div class="explorer" hidden>
+          <div class="plot">
+            <svg id="grid" viewBox="-0.25 -0.25 28.5 31.5" role="group" aria-label="Map of 2,358,312 papers" aria-describedby="map-help"></svg>
+            <div class="legend"><span id="left-label">Fewer</span><i></i><span id="right-label">More papers</span></div>
+          </div>
+          <div class="detail">
+            <div class="coloring" role="group" aria-label="Color map by">
+              <button type="button" id="count" aria-pressed="true">Density</button>
+              <button type="button" id="pc1" aria-pressed="false">PC1</button>
+            </div>
+            <p id="metric">Darker squares contain more papers.</p>
+            <div aria-live="polite" aria-atomic="true">
+              <p id="selection" class="eyebrow">Preprint square</p>
+              <p id="total">3,711 papers</p>
+              <h3>Top journals</h3>
+              <ul id="top"></ul>
+            </div>
+            <button type="button" id="reset" hidden>Back to the preprint</button>
+          </div>
+        </div>
+        <p id="map-help" hidden>Select a square or use the arrow keys to explore the May 2021 map.</p>
+        <noscript><p>The example square contains 3,711 papers. Its most frequent journal is BMC Bioinformatics, with 523 papers. <a href="figure-4.png">See the original map and results</a>.</p></noscript>
+      </section>
+    </div>
+  </section>
+  <div class="caption">Adapted from <a href="figure-4.png">the original screens in Figure 4</a> of Nicholson et al. (2022),
+    <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>.
+    <a href="https://github.com/greenelab/preprint-similarity-search/blob/e7082c44e51c26f9282f6071b89b9e92526a9465/frontend/public/data/plot.json">Map data</a>
+  </div>
+  <div class="more">
+    <section>
+      <h2>Read the paper</h2>
+      <p><a href="https://doi.org/10.1371/journal.pbio.3001470">Examining linguistic shifts between preprints and publications</a></p>
+      <p class="meta">David N. Nicholson, Vincent Rubinetti, Dongbo Hu, Marvin Thielk, Lawrence E. Hunter &amp; Casey S. Greene · <i>PLOS Biology</i> · 2022</p>
+    </section>
+    <section>
+      <h2>Run it yourself</h2>
+      <p>Open the <a href="https://github.com/greenelab/preprint-similarity-search">source repository</a> to copy this demo. Restoring full search also requires the original word vectors and search index.</p>
+      <a href="run.html">See setup instructions →</a>
+    </section>
+  </div>
+</main>
+<footer><div class="wrap">A project of the <a href="https://greenelab.com/">Greene Lab</a> · Built on <a href="https://github.com/greenelab/annorxiver">AnnoRxiver</a></div></footer>
+</body>
+</html>

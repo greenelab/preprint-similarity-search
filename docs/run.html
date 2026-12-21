@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta name="referrer" content="no-referrer">
+  <meta name="theme-color" content="#ffcc80">
+  <link rel="icon" href="book.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="archive.css">
+  <title>Run Preprint Similarity Search locally</title>
+</head>
+<body>
+<header>
+  <div class="wrap mast">
+    <a class="brand" href="./index.html">
+      <img src="book.svg" width="58" height="58" alt="">
+      <span>Preprint<small>Similarity Search</small></span>
+    </a>
+    <nav aria-label="Project">
+      <a href="https://doi.org/10.1371/journal.pbio.3001470">Read the paper</a>
+      <a href="https://github.com/greenelab/preprint-similarity-search">GitHub</a>
+      <a href="run.html">Run it yourself</a>
+    </nav>
+  </div>
+</header>
+<main class="wrap guide">
+  <p class="eyebrow"><a href="./index.html">← Back to the example</a></p>
+  <h1>Run it yourself</h1>
+  <h2>Replay the archived example</h2>
+  <p>Copy the <a href="https://github.com/greenelab/preprint-similarity-search">repository</a> and open <code>docs/index.html</code>. To serve the same files over local HTTP, run these commands and visit <a href="http://127.0.0.1:8000/">127.0.0.1:8000</a>.</p>
+  <pre><code>git clone https://github.com/greenelab/preprint-similarity-search.git
+cd preprint-similarity-search
+python3 -m http.server 8000 --bind 127.0.0.1 --directory docs</code></pre>
+  <p>The archive contains one search. You can copy <code>docs/</code> to any static host. There is no build step, database or API key.</p>
+
+  <h2>Restore the historical search engine</h2>
+  <p><strong>Check the data first.</strong> Git includes the SAUCIE checkpoint, source code and a visualization. To search new text you also need a trusted, matching snapshot of <code>journals.tsv</code>, <code>kd_tree.pkl</code>, <code>pmc_map.pkl</code> and <code>word_model.wv.pkl</code>. They are absent from the repository. The small map bundled here cannot reconstruct the search index.</p>
+  <p>Obtain the files, an independently verified checksum manifest, the matching spaCy model and environment information from the snapshot custodian. Stop if these are unavailable. <a href="https://scikit-learn.org/stable/model_persistence.html#security-maintainability-limitations">Loading untrusted pickle files can execute code</a>. Use an isolated Linux environment for this legacy stack. Keep it off the public internet.</p>
+  <ol>
+    <li>
+      <strong>Use an isolated checkout.</strong> These instructions target the <a href="https://github.com/greenelab/preprint-similarity-search/tree/0ba1cb89ecf9c71b7a404382df4f7eecb8fea460">2026 compatibility revision</a> with offline tests. This was a development revision. Its scripts differ from historical production provisioning. Run from the cloned repository.
+      <pre><code>git fetch origin refs/pull/157/head
+git worktree add --detach ../pss-reference 0ba1cb89ecf9c71b7a404382df4f7eecb8fea460
+cd ../pss-reference
+git submodule update --init server/SAUCIE</code></pre>
+    </li>
+    <li>
+      <strong>Prepare the runtime.</strong> Prefer a preserved environment with the original versions. The <a href="https://github.com/greenelab/preprint-similarity-search/blob/0ba1cb89ecf9c71b7a404382df4f7eecb8fea460/.github/workflows/service.yml">Linux reference workflow</a> used Python 3.8. It includes the TensorFlow compatibility edit required in <code>server/SAUCIE/utils.py</code>. Replace its <code>import tensorflow as tf</code> line with these two lines.
+      <pre><code>import tensorflow.compat.v1 as tf
+tf.disable_eager_execution()</code></pre>
+      <p>For a reference environment, follow the workflow in an isolated Python 3.8 environment with reviewed packages. Supply the path to the matching <code>en_core_web_sm</code> wheel in <code>SPACY_MODEL_WHEEL</code>.</p>
+      <pre><code>python3.8 -m venv .venv
+. .venv/bin/activate
+python -m pip install pip==24.0 setuptools==65.7.0 wheel==0.38.4
+python -m pip install --prefer-binary --no-build-isolation -r server/requirements.txt
+python -m pip install "$SPACY_MODEL_WHEEL"
+python -m pip check
+(cd server &amp;&amp; python -m unittest -v test_service)</code></pre>
+    </li>
+    <li>
+      <strong>Check a copy of the snapshot.</strong> Put the four files in <code>server/data/</code>. Follow the <a href="https://github.com/greenelab/preprint-similarity-search/blob/0ba1cb89ecf9c71b7a404382df4f7eecb8fea460/RELEASE.md">reference checklist</a> for the checksum order and file permissions. Use a dedicated non-root account with read-only access to the code, model and data. Run these commands from the reference checkout with that environment active.
+      <pre><code>export PSS_PYTHON="$VIRTUAL_ENV/bin/python"
+export PSS_CLIENT_ORIGIN=http://127.0.0.1:8000
+cd server
+bash deployment/setup.bash /protected/SHA256SUMS &amp;&amp; \
+  python -m gunicorn app_runner:app --bind 127.0.0.1:8001 \
+    --workers 1 --worker-class sync --threads 1 --timeout 300</code></pre>
+      <p>The preflight verifies data before loading it and checks a synthetic text search. Compare the results with known examples and the matching embeddings before relying on them.</p>
+    </li>
+    <li>
+      <strong>Connect the optional frontend.</strong> In a second terminal, edit both URLs in the reference checkout’s <code>frontend/src/backend.js</code> to use <code>http://127.0.0.1:8001/doi</code> and <code>http://127.0.0.1:8001/text</code>. From <code>frontend/</code>, use Node 24 and run the following. Stop any archive preview using port 8000 first.
+      <pre><code>npm ci --ignore-scripts
+npm run build
+python3 -m http.server 8000 --bind 127.0.0.1 --directory build</code></pre>
+      <p>Start with synthetic text. DOI retrieval, metadata and word clouds depend on external providers. Review those integrations and their access requirements separately. The original updater assumes an existing corpus and cloud configuration.</p>
+    </li>
+  </ol>
+  <p>See <a href="https://github.com/greenelab/annorxiver">AnnoRxiver</a> for research code and <a href="https://doi.org/10.1371/journal.pbio.3001470">the paper</a> for model details.</p>
+</main>
+</body>
+</html>
